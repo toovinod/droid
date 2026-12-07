@@ -1,16 +1,20 @@
 # Droid
 
-Droid is a macOS terminal emulator in development. The Zig core provides a PTY session and a headless terminal screen. A Swift/AppKit window is a later milestone.
+Droid is a single-pane macOS terminal. A Swift/AppKit view draws the Zig terminal core and hosts your normal Zsh login session.
 
 ## Build and test
 
-Use Zig 0.16.0 and the macOS command-line tools.
+Use Zig 0.16.0 and the macOS command-line tools. The app runs on macOS 14 or later.
 
 ```sh
+zig build app -Doptimize=ReleaseSafe
+open zig-out/Droid.app
 zig build test
 ```
 
-The tests launch Zsh on a real PTY. They exercise UTF-8 byte I/O, job control, resizing, and process exit.
+Drag to select text, use the Edit menu or Command-C and Command-V to copy and paste, and scroll to view earlier output.
+
+The PTY tests launch Zsh on a real PTY. They exercise UTF-8 byte I/O, job control, resizing, and process exit.
 
 ## PTY session
 

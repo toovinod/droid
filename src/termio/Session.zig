@@ -17,6 +17,7 @@ pub const Command = struct {
     path: [:0]const u8,
     argv: [:null]const ?[*:0]const u8,
     cwd: ?[:0]const u8 = null,
+    env: ?[:null]const ?[*:0]const u8 = null,
 };
 
 pub fn start(command: Command, size: Size) !Session {
@@ -34,7 +35,7 @@ pub fn start(command: Command, size: Size) !Session {
     try pty.closeOnExec(&setup_pipe[0]);
     try pty.closeOnExec(&setup_writer);
 
-    const env = c._NSGetEnviron().*;
+    const env: [*c]const [*c]u8 = if (command.env) |entries| @ptrCast(entries.ptr) else @ptrCast(c._NSGetEnviron().*);
     const child = c.fork();
     if (child < 0) return error.ForkFailed;
     if (child == 0) {

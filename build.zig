@@ -1,7 +1,10 @@
 const std = @import("std");
 
 pub fn build(b: *std.Build) void {
-    const target = b.standardTargetOptions(.{});
+    const target = b.standardTargetOptions(.{ .default_target = .{
+        .os_tag = .macos,
+        .os_version_min = .{ .semver = .{ .major = 14, .minor = 0, .patch = 0 } },
+    } });
     const optimize = b.standardOptimizeOption(.{});
 
     const libc = b.addTranslateC(.{
@@ -9,6 +12,8 @@ pub fn build(b: *std.Build) void {
         .target = target,
         .optimize = optimize,
     });
+    const sdk = std.mem.trimEnd(u8, b.run(&.{ "xcrun", "--sdk", "macosx", "--show-sdk-path" }), "\r\n");
+    libc.addSystemIncludePath(.{ .cwd_relative = b.pathJoin(&.{ sdk, "usr", "include" }) });
     const c = libc.createModule();
     const core = b.addModule("droid", .{
         .root_source_file = b.path("src/main.zig"),
@@ -17,6 +22,33 @@ pub fn build(b: *std.Build) void {
         .link_libc = true,
         .imports = &.{.{ .name = "c", .module = c }},
     });
+
+    const bridge = b.addLibrary(.{
+        .name = "droid",
+        .linkage = .static,
+        .root_module = b.createModule(.{
+            .root_source_file = b.path("src/Panel.zig"),
+            .target = target,
+            .optimize = optimize,
+            .imports = &.{
+                .{ .name = "droid", .module = core },
+                .{ .name = "c", .module = c },
+            },
+        }),
+    });
+    const desktop = b.addSystemCommand(&.{"sh"});
+    desktop.addFileArg(b.path("macos/build.sh"));
+    desktop.addArtifactArg(bridge);
+    desktop.addDirectoryArg(b.path("macos"));
+    desktop.addDirectoryArg(b.path("include"));
+    desktop.addArg(@tagName(target.result.cpu.arch));
+    const bundle = desktop.addOutputDirectoryArg("Droid.app");
+    const install_app = b.addInstallDirectory(.{
+        .source_dir = bundle,
+        .install_dir = .prefix,
+        .install_subdir = "Droid.app",
+    });
+    b.step("app", "Build the native macOS application").dependOn(&install_app.step);
 
     const tests = b.addTest(.{
         .root_module = b.createModule(.{
