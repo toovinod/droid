@@ -20,6 +20,10 @@ margin_top: usize = 0,
 margin_bottom: usize,
 origin: bool = false,
 insert_mode: bool = false,
+history: []?[]Cell = &.{},
+history_start: usize = 0,
+history_count: usize = 0,
+history_added: u64 = 0,
 
 pub const Position = struct { row: usize = 0, col: usize = 0 };
 
@@ -46,14 +50,82 @@ pub fn init(allocator: std.mem.Allocator, rows: u16, cols: u16) !Screen {
 }
 
 pub fn deinit(self: *Screen) void {
-    for (self.cells) |*cell| cell.combining.deinit(self.allocator);
-    self.allocator.free(self.cells);
+    self.clearHistory();
+    self.allocator.free(self.history);
+    self.freeCells(self.cells);
     _ = c.freelocale(self.locale);
     self.* = undefined;
 }
 
 pub fn row(self: *const Screen, index: usize) []const Cell {
     return self.cells[index * self.cols ..][0..self.cols];
+}
+
+pub fn enableHistory(self: *Screen, max_rows: usize) !void {
+    std.debug.assert(self.history.len == 0);
+    self.history = try self.allocator.alloc(?[]Cell, max_rows);
+    @memset(self.history, null);
+}
+
+pub fn historyRow(self: *const Screen, index: usize) []const Cell {
+    std.debug.assert(index < self.history_count);
+    return self.history[(self.history_start + index) % self.history.len].?;
+}
+
+fn clearHistory(self: *Screen) void {
+    for (self.history) |*entry| {
+        if (entry.*) |cells| self.freeCells(cells);
+        entry.* = null;
+    }
+    self.history_start = 0;
+    self.history_count = 0;
+}
+
+fn remember(self: *Screen, cells: []Cell) void {
+    if (self.history.len == 0) return;
+    const saved = self.allocator.dupe(Cell, cells) catch return;
+    @memset(cells, .{});
+    const slot = (self.history_start + self.history_count) % self.history.len;
+    if (self.history_count == self.history.len) {
+        self.freeCells(self.history[slot].?);
+        self.history_start = (self.history_start + 1) % self.history.len;
+    } else {
+        self.history_count += 1;
+    }
+    self.history[slot] = saved;
+    self.history_added +%= 1;
+}
+
+fn freeCells(self: *Screen, cells: []Cell) void {
+    for (cells) |*cell| cell.combining.deinit(self.allocator);
+    self.allocator.free(cells);
+}
+
+pub fn resize(self: *Screen, cells: []Cell, rows: usize, cols: usize) void {
+    @memset(cells, .{});
+    const first = (self.cursor.row + 1) -| rows;
+    for (0..first) |index| self.remember(self.cells[index * self.cols ..][0..self.cols]);
+
+    for (0..@min(rows, self.rows - first)) |index| {
+        const source = self.cells[(first + index) * self.cols ..][0..self.cols];
+        const target = cells[index * cols ..][0..cols];
+        const count = @min(cols, self.cols);
+        const intact = if (source[count - 1].width == .wide) count - 1 else count;
+        @memcpy(target[0..intact], source[0..intact]);
+        @memset(source[0..intact], .{});
+    }
+    self.freeCells(self.cells);
+    self.cells = cells;
+    self.rows = rows;
+    self.cols = cols;
+    self.margin_top = 0;
+    self.margin_bottom = rows - 1;
+    if (self.saved) |*saved| {
+        saved.cursor.row = @min(saved.cursor.row -| first, rows - 1);
+        saved.cursor.col = @min(saved.cursor.col, cols - 1);
+        saved.wrap_pending = false;
+    }
+    self.move(self.cursor.row -| first, self.cursor.col);
 }
 
 pub fn print(self: *Screen, scalar: u21) std.mem.Allocator.Error!void {
@@ -153,6 +225,11 @@ pub fn margins(self: *Screen, top: usize, bottom: usize) void {
 }
 
 pub fn scroll(self: *Screen, count: usize, up: bool) void {
+    if (up and self.margin_top == 0 and self.margin_bottom == self.rows - 1) {
+        for (0..@min(count, self.rows)) |index| {
+            self.remember(self.cells[index * self.cols ..][0..self.cols]);
+        }
+    }
     self.scrollRows(self.margin_top, self.margin_bottom, count, up);
 }
 
@@ -233,6 +310,7 @@ pub fn eraseDisplay(self: *Screen, mode: u16) void {
         0 => self.erase(cursor, self.cells.len),
         1 => self.erase(0, cursor + 1),
         2 => self.erase(0, self.cells.len),
+        3 => self.clearHistory(),
         else => {},
     }
 }

@@ -32,6 +32,7 @@ const CSI = struct {
 pub fn init(allocator: std.mem.Allocator, rows: u16, cols: u16) !Terminal {
     var screen = try Screen.init(allocator, rows, cols);
     errdefer screen.deinit();
+    try screen.enableHistory(2000);
     return .{ .screen = screen, .inactive = try Screen.init(allocator, rows, cols) };
 }
 
@@ -39,6 +40,40 @@ pub fn deinit(self: *Terminal) void {
     self.replies.deinit(self.screen.allocator);
     self.screen.deinit();
     self.inactive.deinit();
+}
+
+pub const Resize = struct {
+    primary: []Screen.Cell,
+    alternate: []Screen.Cell,
+    rows: u16,
+    cols: u16,
+
+    pub fn deinit(self: Resize, allocator: std.mem.Allocator) void {
+        allocator.free(self.primary);
+        allocator.free(self.alternate);
+    }
+};
+
+pub fn prepareResize(self: *const Terminal, rows: u16, cols: u16) !?Resize {
+    if (rows == 0 or cols == 0) return error.InvalidSize;
+    if (rows == self.screen.rows and cols == self.screen.cols) return null;
+    const allocator = self.screen.allocator;
+    const count = @as(usize, rows) * cols;
+    const primary = try allocator.alloc(Screen.Cell, count);
+    errdefer allocator.free(primary);
+    return .{
+        .primary = primary,
+        .alternate = try allocator.alloc(Screen.Cell, count),
+        .rows = rows,
+        .cols = cols,
+    };
+}
+
+pub fn applyResize(self: *Terminal, resize: Resize) void {
+    const primary = if (self.alternate) &self.inactive else &self.screen;
+    const alternate = if (self.alternate) &self.screen else &self.inactive;
+    primary.resize(resize.primary, resize.rows, resize.cols);
+    alternate.resize(resize.alternate, resize.rows, resize.cols);
 }
 
 pub fn feed(self: *Terminal, bytes: []const u8) std.mem.Allocator.Error!void {

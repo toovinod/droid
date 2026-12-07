@@ -23,4 +23,4 @@ The session inherits the host environment. The caller supplies a command, termin
 
 `src/terminal/Terminal.zig` accepts raw PTY output through `feed`. The parser keeps UTF-8 and escape-sequence state across reads. The screen exposes the visible grid, cell styles, and cursor. It supports basic cursor controls, erasing, autowrap, and viewport scrolling, with indexed and RGB colors. Character widths use macOS's UTF-8 locale. Wide characters and combining marks have cell support. Call `finish` after the last read to flush an incomplete UTF-8 sequence.
 
-The core supports an alternate screen, scrolling regions, application cursor and keypad modes, and bracketed paste. The current grid has fixed dimensions. Scrollback and extended grapheme handling are later milestones.
+The core supports an alternate screen, scrolling regions, application cursor and keypad modes, and bracketed paste. The normal screen keeps the last 2,000 scrolled rows. Resize preserves existing cells and keeps the cursor in view. Previously wrapped lines keep their original layout when columns change. Extended grapheme handling remains a later milestone.
