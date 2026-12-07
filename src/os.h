@@ -9,3 +9,5 @@
 #include <time.h>
 #include <unistd.h>
 #include <util.h>
+#include <wchar.h>
+#include <xlocale.h>
