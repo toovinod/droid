@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Droid</title>
+    <style>
+      :root { color-scheme: dark; font: 13px Menlo, monospace; background: #1d1e1b; color: #bbb9ae; }
+      body { margin: 0; height: 100vh; display: grid; grid-template-rows: 1fr auto; }
+      main { min-height: 0; overflow: auto; position: relative; margin: 12px 16px 0; }
+      canvas { display: block; }
+      textarea { position: absolute; inset: 0 auto auto 0; width: 1px; height: 1px; padding: 0; border: 0; opacity: 0; }
+      footer { display: flex; align-items: center; justify-content: space-between; gap: 12px;
+        padding: 9px 16px; min-height: 16px; border-top: 1px solid #383931; background: #252621; }
+      #session { display: inline-flex; align-items: center; gap: 8px; }
+      #session::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: #9a978a; }
+      #session[data-active="true"]::before { background: #b7c78c; }
+    </style>
+  </head>
+  <body>
+    <main id="terminal" aria-label="Terminal display">
+      <canvas id="screen" aria-label="Terminal screen"></canvas>
+      <textarea id="keyboard" aria-label="Terminal input" rows="1" autocomplete="off" autocapitalize="off" spellcheck="false"></textarea>
+    </main>
+    <footer>
+      <span id="session" role="status">Starting zsh…</span>
+      <span id="size"></span>
+    </footer>
+    <script type="module" src="./index.js"></script>
+  </body>
+</html>
