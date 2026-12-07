@@ -1,10 +1,20 @@
 const std = @import("std");
+pub const input = @import("input.zig");
 const UTF8Decoder = @import("UTF8Decoder.zig");
 pub const Screen = @import("Screen.zig");
 
 const Terminal = @This();
 
 screen: Screen,
+inactive: Screen,
+alternate: bool = false,
+application_cursor: bool = false,
+application_keypad: bool = false,
+bracketed_paste: bool = false,
+replies: std.ArrayList(u8) = .empty,
+charsets: [2]bool = .{ false, false },
+active_charset: u1 = 0,
+charset_target: ?u1 = null,
 decoder: UTF8Decoder = .{},
 state: State = .ground,
 csi: CSI = .{},
@@ -20,11 +30,15 @@ const CSI = struct {
 };
 
 pub fn init(allocator: std.mem.Allocator, rows: u16, cols: u16) !Terminal {
-    return .{ .screen = try Screen.init(allocator, rows, cols) };
+    var screen = try Screen.init(allocator, rows, cols);
+    errdefer screen.deinit();
+    return .{ .screen = screen, .inactive = try Screen.init(allocator, rows, cols) };
 }
 
 pub fn deinit(self: *Terminal) void {
+    self.replies.deinit(self.screen.allocator);
     self.screen.deinit();
+    self.inactive.deinit();
 }
 
 pub fn feed(self: *Terminal, bytes: []const u8) std.mem.Allocator.Error!void {
@@ -71,9 +85,14 @@ fn consume(self: *Terminal, byte: u8) std.mem.Allocator.Error!void {
             .ground => try self.text(byte),
             .escape => self.escape(byte),
             .escape_intermediate => {
-                if (byte >= 0x30) self.state = .ground;
+                if (byte >= 0x30) {
+                    self.state = .ground;
+                    if (self.charset_target) |target| self.charsets[target] = byte == '0';
+                } else {
+                    self.charset_target = null;
+                }
             },
-            .csi => self.csiByte(byte),
+            .csi => try self.csiByte(byte),
             .csi_ignore => {
                 if (byte >= 0x40 and byte <= 0x7e) self.state = .ground;
             },
@@ -83,6 +102,10 @@ fn consume(self: *Terminal, byte: u8) std.mem.Allocator.Error!void {
 }
 
 fn text(self: *Terminal, byte: u8) std.mem.Allocator.Error!void {
+    if (self.charsets[self.active_charset] and self.decoder.length == 0 and byte >= 0x60 and byte <= 0x7e) {
+        try self.screen.print(line_drawing[byte - 0x60]);
+        return;
+    }
     switch (self.decoder.feed(byte)) {
         .pending => {},
         .scalar => |scalar| try self.screen.print(scalar),
@@ -104,6 +127,8 @@ fn control(self: *Terminal, byte: u8) void {
         0x09 => screen.move(screen.cursor.row, (screen.cursor.col / 8 + 1) * 8),
         0x0a...0x0c => screen.lineFeed(),
         0x0d => screen.carriageReturn(),
+        0x0e => self.active_charset = 1,
+        0x0f => self.active_charset = 0,
         else => {},
     }
 }
@@ -119,7 +144,14 @@ fn escape(self: *Terminal, byte: u8) void {
             self.osc = byte == ']';
             self.state = .string;
         },
-        0x20...0x2f => self.state = .escape_intermediate,
+        0x20...0x2f => {
+            self.charset_target = switch (byte) {
+                '(' => 0,
+                ')' => 1,
+                else => null,
+            };
+            self.state = .escape_intermediate;
+        },
         '7' => self.screen.save(),
         '8' => self.screen.restore(),
         'D' => self.screen.lineFeed(),
@@ -128,12 +160,23 @@ fn escape(self: *Terminal, byte: u8) void {
             self.screen.lineFeed();
         },
         'M' => self.screen.reverseIndex(),
-        'c' => self.screen.reset(),
+        '=' => self.application_keypad = true,
+        '>' => self.application_keypad = false,
+        'c' => {
+            self.switchScreen(false, false);
+            self.screen.reset();
+            self.inactive.reset();
+            self.application_cursor = false;
+            self.application_keypad = false;
+            self.bracketed_paste = false;
+            self.charsets = .{ false, false };
+            self.active_charset = 0;
+        },
         else => {},
     }
 }
 
-fn csiByte(self: *Terminal, byte: u8) void {
+fn csiByte(self: *Terminal, byte: u8) std.mem.Allocator.Error!void {
     const sequence = &self.csi;
     switch (byte) {
         '0'...'9' => {
@@ -160,36 +203,53 @@ fn csiByte(self: *Terminal, byte: u8) void {
             self.state = .ground;
             const parameters = sequence.parameters[0 .. sequence.index + 1];
             if (sequence.private) {
-                self.setModes(byte, parameters);
+                if (byte == 'n') try self.statusReply(parameters[0] orelse 0, true) else self.setModes(byte, parameters);
             } else {
-                self.dispatch(byte, parameters);
+                try self.dispatch(byte, parameters);
             }
         },
         else => self.state = .csi_ignore,
     }
 }
 
-fn dispatch(self: *Terminal, byte: u8, parameters: []const ?u16) void {
+fn dispatch(self: *Terminal, byte: u8, parameters: []const ?u16) std.mem.Allocator.Error!void {
     const screen = &self.screen;
     const cursor = screen.cursor;
     const first = parameters[0] orelse 0;
     const count = @max(first, 1);
     switch (byte) {
-        'A' => screen.move(cursor.row -| count, cursor.col),
-        'B', 'e' => screen.move(cursor.row + count, cursor.col),
+        'A' => screen.vertical(count, false, cursor.col),
+        'B', 'e' => screen.vertical(count, true, cursor.col),
         'C', 'a' => screen.move(cursor.row, cursor.col + count),
         'D' => screen.move(cursor.row, cursor.col -| count),
-        'E' => screen.move(cursor.row + count, 0),
-        'F' => screen.move(cursor.row -| count, 0),
+        'E' => screen.vertical(count, true, 0),
+        'F' => screen.vertical(count, false, 0),
         'G', '`' => screen.move(cursor.row, count - 1),
         'H', 'f' => {
             const col = if (parameters.len > 1) parameters[1] orelse 0 else 0;
-            screen.move(count - 1, @max(col, 1) - 1);
+            screen.position(count - 1, @max(col, 1) - 1);
         },
-        'd' => screen.move(count - 1, cursor.col),
+        'd' => screen.position(count - 1, cursor.col),
         'J' => screen.eraseDisplay(first),
         'K' => screen.eraseLine(first),
         'X' => screen.eraseCharacters(count),
+        '@' => screen.shiftCharacters(count, true),
+        'P' => screen.shiftCharacters(count, false),
+        'L' => screen.shiftLines(count, true),
+        'M' => screen.shiftLines(count, false),
+        'S' => screen.scroll(count, true),
+        'T' => screen.scroll(count, false),
+        'r' => {
+            const bottom: usize = if (parameters.len > 1) parameters[1] orelse 0 else 0;
+            screen.margins(count - 1, if (bottom == 0) screen.rows - 1 else bottom - 1);
+        },
+        'h', 'l' => {
+            for (parameters) |parameter| {
+                if (parameter == 4) screen.insert_mode = byte == 'h';
+            }
+        },
+        'c' => if (first == 0) try self.reply("\x1b[?1;2c"),
+        'n' => try self.statusReply(first, false),
         'm' => screen.style.apply(parameters),
         's' => screen.save(),
         'u' => screen.restore(),
@@ -202,12 +262,89 @@ fn setModes(self: *Terminal, byte: u8, parameters: []const ?u16) void {
     const enabled = byte == 'h';
     for (parameters) |parameter| {
         switch (parameter orelse 0) {
+            1 => self.application_cursor = enabled,
+            6 => {
+                self.screen.origin = enabled;
+                self.screen.position(0, 0);
+            },
             7 => {
                 self.screen.autowrap = enabled;
                 if (!enabled) self.screen.wrap_pending = false;
             },
             25 => self.screen.cursor_visible = enabled,
+            47 => self.switchScreen(enabled, false),
+            1047 => {
+                if (!enabled and self.alternate) self.screen.reset();
+                self.switchScreen(enabled, false);
+            },
+            1048 => if (enabled) self.screen.save() else self.screen.restore(),
+            1049 => self.switchScreen(enabled, true),
+            2004 => self.bracketed_paste = enabled,
             else => {},
         }
     }
 }
+
+fn switchScreen(self: *Terminal, alternate: bool, clear: bool) void {
+    if (self.alternate == alternate) return;
+    const visible = self.screen.cursor_visible;
+    std.mem.swap(Screen, &self.screen, &self.inactive);
+    self.alternate = alternate;
+    if (alternate and clear) self.screen.reset();
+    self.screen.cursor_visible = visible;
+}
+
+fn statusReply(self: *Terminal, request: u16, private: bool) std.mem.Allocator.Error!void {
+    switch (request) {
+        5 => if (!private) try self.reply("\x1b[0n"),
+        6 => {
+            var buffer: [32]u8 = undefined;
+            const screen = &self.screen;
+            const row = screen.cursor.row -| (if (screen.origin) screen.margin_top else 0);
+            const response = std.fmt.bufPrint(&buffer, "\x1b[{s}{d};{d}R", .{
+                if (private) "?" else "", row + 1, screen.cursor.col + 1,
+            }) catch unreachable;
+            try self.reply(response);
+        },
+        else => {},
+    }
+}
+
+fn reply(self: *Terminal, bytes: []const u8) std.mem.Allocator.Error!void {
+    if (self.replies.items.len + bytes.len <= 64 * 1024)
+        try self.replies.appendSlice(self.screen.allocator, bytes);
+}
+
+const line_drawing = [_]u21{
+    '◆',
+    '▒',
+    '␉',
+    '␌',
+    '␍',
+    '␊',
+    '°',
+    '±',
+    '␤',
+    '␋',
+    '┘',
+    '┐',
+    '┌',
+    '└',
+    '┼',
+    '⎺',
+    '⎻',
+    '─',
+    '⎼',
+    '⎽',
+    '├',
+    '┤',
+    '┴',
+    '┬',
+    '│',
+    '≤',
+    '≥',
+    'π',
+    '≠',
+    '£',
+    '·',
+};
