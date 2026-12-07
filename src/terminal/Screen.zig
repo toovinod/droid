@@ -31,7 +31,7 @@ pub const Cell = struct {
     scalar: ?u21 = null,
     width: Width = .single,
     style: Style = .{},
-    combining: std.ArrayList(u21) = .empty,
+    combining: std.ArrayList(u32) = .empty,
 
     pub const Width = enum { single, wide, continuation };
 };

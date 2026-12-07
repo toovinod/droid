@@ -12,7 +12,7 @@ open zig-out/Droid.app
 zig build test
 ```
 
-Drag to select text, use the Edit menu or Command-C and Command-V to copy and paste, and scroll to view earlier output.
+Drag to select text, use the Edit menu or Command-C and Command-V to copy and paste, and use the scroll wheel or Shift-Page Up and Shift-Page Down to view earlier output.
 
 The PTY tests launch Zsh on a real PTY. They exercise UTF-8 byte I/O, job control, resizing, and process exit.
 

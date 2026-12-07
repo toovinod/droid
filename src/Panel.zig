@@ -193,7 +193,7 @@ pub export fn droid_cell(panel: *const Panel, scroll: usize, row: usize, col: us
     const cell = &source[col];
     const style = cell.style;
     return .{
-        .combining = @ptrCast(cell.combining.items.ptr),
+        .combining = if (cell.combining.items.len > 0) cell.combining.items.ptr else null,
         .combining_count = cell.combining.items.len,
         .scalar = if (cell.width == .wide and col + 1 == screen.cols) 0 else cell.scalar orelse 0,
         .foreground = encodeColor(style.foreground),

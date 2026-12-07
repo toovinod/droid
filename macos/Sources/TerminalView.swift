@@ -244,6 +244,14 @@ final class TerminalView: NSView, NSTextInputClient {
         let flags = event.modifierFlags
         if flags.contains(.command) { super.keyDown(with: event); return }
         if !hasMarkedText() {
+            if flags.intersection([.shift, .control, .option]) == .shift,
+               let frame = frameState, !frame.screen.alternate {
+                let page = max(1, frame.screen.rows - 1)
+                if event.keyCode == 116 || event.keyCode == 121 {
+                    session.scroll(event.keyCode == 116 ? page : -page)
+                    return
+                }
+            }
             if let key = Self.keys[event.keyCode] {
                 sendKey(key, event: event)
                 return
@@ -283,7 +291,14 @@ final class TerminalView: NSView, NSTextInputClient {
     }
 
     func setMarkedText(_ string: Any, selectedRange: NSRange, replacementRange: NSRange) {
-        marked = inputString(string)
+        let text = inputString(string)
+        let current = marked as NSString
+        if hasMarkedText(), replacementRange.location <= current.length,
+           replacementRange.length <= current.length - replacementRange.location {
+            marked = current.replacingCharacters(in: replacementRange, with: text)
+        } else {
+            marked = text
+        }
         markedSelection = selectedRange
         needsDisplay = true
     }
