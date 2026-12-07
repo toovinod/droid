@@ -1,6 +1,3 @@
-node_modules/
-.hutch/
-.cottontail-tmp/
-build/
-artifacts/
+.zig-cache/
+zig-out/
 .DS_Store
