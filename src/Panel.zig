@@ -88,7 +88,7 @@ pub export fn droid_fd(panel: *const Panel) c_int {
 }
 
 pub export fn droid_resize(panel: *Panel, rows: u16, cols: u16) bool {
-    const plan = (panel.terminal.prepareResize(rows, cols) catch return false) orelse return true;
+    var plan = (panel.terminal.prepareResize(rows, cols) catch return false) orelse return true;
     panel.session.resize(.{ .rows = rows, .cols = cols }) catch {
         plan.deinit(allocator);
         return false;
@@ -181,14 +181,29 @@ pub export fn droid_screen(panel: *const Panel) Screen {
     };
 }
 
+pub export fn droid_wrap(panel: *const Panel, scroll: usize, row: usize) usize {
+    const screen = &panel.terminal.screen;
+    if (row >= screen.rows) return 0;
+    return @min(lineAt(screen, scroll, row).wrap orelse 0, screen.cols);
+}
+
+fn lineAt(screen: *const Terminal.Screen, scroll: usize, row: usize) struct {
+    cells: []const Terminal.Screen.Cell,
+    wrap: ?usize,
+} {
+    const line = screen.history_count - @min(scroll, screen.history_count) + row;
+    if (line < screen.history_count) {
+        const history = screen.historyLine(line);
+        return .{ .cells = history.cells, .wrap = history.wrap };
+    }
+    const index = line - screen.history_count;
+    return .{ .cells = screen.row(index), .wrap = screen.wraps[index] };
+}
+
 pub export fn droid_cell(panel: *const Panel, scroll: usize, row: usize, col: usize) Cell {
     const screen = &panel.terminal.screen;
     if (row >= screen.rows or col >= screen.cols) return .{};
-    const line = screen.history_count - @min(scroll, screen.history_count) + row;
-    const source = if (line < screen.history_count)
-        screen.historyRow(line)
-    else
-        screen.row(line - screen.history_count);
+    const source = lineAt(screen, scroll, row).cells;
     if (col >= source.len) return .{};
     const cell = &source[col];
     const style = cell.style;

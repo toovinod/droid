@@ -43,14 +43,16 @@ pub fn deinit(self: *Terminal) void {
 }
 
 pub const Resize = struct {
-    primary: []Screen.Cell,
+    primary: Screen,
     alternate: []Screen.Cell,
+    alternate_wraps: []?usize,
     rows: u16,
     cols: u16,
 
-    pub fn deinit(self: Resize, allocator: std.mem.Allocator) void {
-        allocator.free(self.primary);
+    pub fn deinit(self: *Resize, allocator: std.mem.Allocator) void {
+        self.primary.deinit();
         allocator.free(self.alternate);
+        allocator.free(self.alternate_wraps);
     }
 };
 
@@ -58,12 +60,15 @@ pub fn prepareResize(self: *const Terminal, rows: u16, cols: u16) !?Resize {
     if (rows == 0 or cols == 0) return error.InvalidSize;
     if (rows == self.screen.rows and cols == self.screen.cols) return null;
     const allocator = self.screen.allocator;
-    const count = @as(usize, rows) * cols;
-    const primary = try allocator.alloc(Screen.Cell, count);
-    errdefer allocator.free(primary);
+    const primary = if (self.alternate) &self.inactive else &self.screen;
+    var reflowed = try primary.reflow(rows, cols);
+    errdefer reflowed.deinit();
+    const cells = try allocator.alloc(Screen.Cell, @as(usize, rows) * cols);
+    errdefer allocator.free(cells);
     return .{
-        .primary = primary,
-        .alternate = try allocator.alloc(Screen.Cell, count),
+        .primary = reflowed,
+        .alternate = cells,
+        .alternate_wraps = try allocator.alloc(?usize, rows),
         .rows = rows,
         .cols = cols,
     };
@@ -72,8 +77,9 @@ pub fn prepareResize(self: *const Terminal, rows: u16, cols: u16) !?Resize {
 pub fn applyResize(self: *Terminal, resize: Resize) void {
     const primary = if (self.alternate) &self.inactive else &self.screen;
     const alternate = if (self.alternate) &self.screen else &self.inactive;
-    primary.resize(resize.primary, resize.rows, resize.cols);
-    alternate.resize(resize.alternate, resize.rows, resize.cols);
+    primary.deinit();
+    primary.* = resize.primary;
+    alternate.resizeGrid(resize.alternate, resize.alternate_wraps, resize.rows, resize.cols);
 }
 
 pub fn feed(self: *Terminal, bytes: []const u8) std.mem.Allocator.Error!void {

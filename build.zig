@@ -23,9 +23,12 @@ pub fn build(b: *std.Build) void {
         .imports = &.{.{ .name = "c", .module = c }},
     });
 
-    const bridge = b.addLibrary(.{
+    core.addFrameworkPath(.{ .cwd_relative = b.pathJoin(&.{ sdk, "System", "Library", "Frameworks" }) });
+    core.addLibraryPath(.{ .cwd_relative = b.pathJoin(&.{ sdk, "usr", "lib" }) });
+    core.linkFramework("CoreFoundation", .{});
+
+    const bridge = b.addObject(.{
         .name = "droid",
-        .linkage = .static,
         .root_module = b.createModule(.{
             .root_source_file = b.path("src/Panel.zig"),
             .target = target,

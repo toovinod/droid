@@ -1,7 +1,7 @@
 #!/bin/sh
 set -eu
 
-library=$1
+bridge=$1
 source=$2
 include=$3
 arch=$4
@@ -17,7 +17,7 @@ mkdir -p "$bundle/Contents/MacOS"
 cp "$source/Info.plist" "$bundle/Contents/Info.plist"
 xcrun swiftc -swift-version 5 -O -target "$arch-apple-macos14.0" \
     -import-objc-header "$include/droid.h" -module-cache-path "$bundle/../swift-cache" \
-    "$source"/Sources/*.swift "$library" -o "$bundle/Contents/MacOS/Droid"
+    -framework CoreFoundation "$source"/Sources/*.swift "$bridge" -o "$bundle/Contents/MacOS/Droid"
 if ! signature=$(codesign --force --sign - "$bundle" 2>&1); then
     printf '%s\n' "$signature" >&2
     exit 1

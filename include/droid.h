@@ -53,6 +53,8 @@ bool droid_text(DroidPanel *panel, const uint8_t *text, size_t length, bool past
 bool droid_key(DroidPanel *panel, DroidKey key, uint8_t modifiers);
 bool droid_control(DroidPanel *panel, uint8_t ascii, bool alt);
 DroidScreen droid_screen(const DroidPanel *panel);
+/* Zero means the row ends with a hard line break. */
+size_t droid_wrap(const DroidPanel *panel, size_t scroll, size_t row);
 DroidCell droid_cell(const DroidPanel *panel, size_t scroll, size_t row, size_t col);
 
 #endif

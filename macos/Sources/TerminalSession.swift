@@ -11,6 +11,7 @@ struct TerminalCell {
 struct TerminalFrame {
     let screen: DroidScreen
     let cells: [TerminalCell]
+    let wraps: [Int]
     let offset: Int
     let status: String?
 
@@ -20,17 +21,28 @@ struct TerminalFrame {
 
     func text(in range: ClosedRange<Int>) -> String {
         let cols = screen.cols
-        return (range.lowerBound / cols...range.upperBound / cols).map { row in
-            let first = row == range.lowerBound / cols ? range.lowerBound % cols : 0
-            let last = row == range.upperBound / cols ? range.upperBound % cols : cols - 1
+        let firstRow = range.lowerBound / cols
+        let lastRow = range.upperBound / cols
+        var text = ""
+        for row in firstRow...lastRow {
+            let start = row == firstRow ? range.lowerBound % cols : 0
+            let last = row == lastRow ? range.upperBound % cols : cols - 1
+            let wrap = wraps[row]
+            let end = wrap > 0 ? min(last + 1, wrap) : last + 1
             var line = ""
-            for col in first...last {
-                let entry = cell(row: row, col: col)
-                if entry.width > 0 { line += entry.text.isEmpty ? " " : entry.text }
+            if start < end {
+                for col in start..<end {
+                    let entry = cell(row: row, col: col)
+                    if entry.width > 0 { line += entry.text.isEmpty ? " " : entry.text }
+                }
             }
-            while line.last == " " { line.removeLast() }
-            return line
-        }.joined(separator: "\n")
+            if wrap == 0 {
+                while line.last == " " { line.removeLast() }
+            }
+            text += line
+            if row < lastRow && wrap == 0 { text += "\n" }
+        }
+        return text
     }
 }
 
@@ -196,8 +208,10 @@ final class TerminalSession {
         let screen = droid_screen(panel)
         updateOffset(screen)
         var cells: [TerminalCell] = []
+        var wraps: [Int] = []
         cells.reserveCapacity(screen.rows * screen.cols)
         for row in 0..<screen.rows {
+            wraps.append(droid_wrap(panel, offset, row))
             for col in 0..<screen.cols {
                 let cell = droid_cell(panel, offset, row, col)
                 var text = ""
@@ -215,7 +229,7 @@ final class TerminalSession {
                                           background: cell.background, width: Int(cell.width), flags: cell.flags))
             }
         }
-        let frame = TerminalFrame(screen: screen, cells: cells, offset: offset, status: status)
+        let frame = TerminalFrame(screen: screen, cells: cells, wraps: wraps, offset: offset, status: status)
         DispatchQueue.main.async { [weak self] in self?.onFrame?(frame) }
     }
 }
