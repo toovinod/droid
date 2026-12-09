@@ -27,6 +27,8 @@ const CSI = struct {
     index: usize = 0,
     private: bool = false,
     has_parameter: bool = false,
+    // One bit per parameter introduced by a colon.
+    subparameters: u32 = 0,
 };
 
 pub fn init(allocator: std.mem.Allocator, rows: u16, cols: u16) !Terminal {
@@ -225,12 +227,13 @@ fn csiByte(self: *Terminal, byte: u8) std.mem.Allocator.Error!void {
             const previous = sequence.parameters[sequence.index] orelse 0;
             sequence.parameters[sequence.index] = previous *| 10 +| (byte - '0');
         },
-        ';' => {
+        ';', ':' => {
             sequence.has_parameter = true;
             if (sequence.index == sequence.parameters.len - 1) {
                 self.state = .csi_ignore;
             } else {
                 sequence.index += 1;
+                if (byte == ':') sequence.subparameters |= @as(u32, 1) << @as(u5, @intCast(sequence.index));
             }
         },
         '?' => {
@@ -244,8 +247,11 @@ fn csiByte(self: *Terminal, byte: u8) std.mem.Allocator.Error!void {
             self.state = .ground;
             const parameters = sequence.parameters[0 .. sequence.index + 1];
             if (sequence.private) {
+                if (sequence.subparameters != 0) return;
                 if (byte == 'n') try self.statusReply(parameters[0] orelse 0, true) else self.setModes(byte, parameters);
-            } else {
+            } else if (byte == 'm') {
+                self.screen.style.apply(parameters, sequence.subparameters);
+            } else if (sequence.subparameters == 0) {
                 try self.dispatch(byte, parameters);
             }
         },
@@ -291,7 +297,6 @@ fn dispatch(self: *Terminal, byte: u8, parameters: []const ?u16) std.mem.Allocat
         },
         'c' => if (first == 0) try self.reply("\x1b[?1;2c"),
         'n' => try self.statusReply(first, false),
-        'm' => screen.style.apply(parameters),
         's' => screen.save(),
         'u' => screen.restore(),
         else => {},

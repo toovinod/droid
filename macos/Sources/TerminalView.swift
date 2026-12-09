@@ -227,7 +227,27 @@ final class TerminalView: NSView, NSTextInputClient {
     }
 
     @objc func paste(_ sender: Any?) {
-        guard let text = NSPasteboard.general.string(forType: .string) else { return }
+        guard let text = NSPasteboard.general.string(forType: .string), !text.isEmpty else { return }
+        let needsConfirmation = text.utf8.contains { byte in
+            (byte < 0x20 && byte != 0x09) || byte == 0x7f
+        }
+        guard needsConfirmation else {
+            pasteText(text)
+            return
+        }
+        guard let window, window.attachedSheet == nil else { return }
+
+        let alert = NSAlert()
+        alert.messageText = "Paste into Droid?"
+        alert.informativeText = "The clipboard contains line breaks or control characters. A line break can run a command immediately."
+        alert.addButton(withTitle: "Cancel").keyEquivalent = "\r"
+        alert.addButton(withTitle: "Paste").keyEquivalent = ""
+        alert.beginSheetModal(for: window) { [weak self] response in
+            if response == .alertSecondButtonReturn { self?.pasteText(text) }
+        }
+    }
+
+    private func pasteText(_ text: String) {
         clearSelection()
         session.send(text: text, paste: true)
     }

@@ -15,10 +15,31 @@ pub const Color = union(enum) {
     rgb: struct { r: u8, g: u8, b: u8 },
 };
 
-pub fn apply(self: *Style, parameters: []const ?u16) void {
+pub fn apply(self: *Style, parameters: []const ?u16, subparameters: u32) void {
     var index: usize = 0;
     while (index < parameters.len) : (index += 1) {
         const code = parameters[index] orelse 0;
+        const following = (subparameters >> @as(u5, @intCast(index))) >> 1;
+        const sub_count = @ctz(~following);
+        if (sub_count != 0) {
+            const args = parameters[index + 1 ..][0..sub_count];
+            index += sub_count;
+            switch (code) {
+                4 => if (args.len == 1) {
+                    switch (args[0] orelse 1) {
+                        0 => self.underline = false,
+                        1...5 => self.underline = true,
+                        else => {},
+                    }
+                },
+                38, 48 => {
+                    const color = colonColor(args) orelse continue;
+                    if (code == 38) self.foreground = color else self.background = color;
+                },
+                else => {},
+            }
+            continue;
+        }
         switch (code) {
             0 => self.* = .{},
             1 => self.bold = true,
@@ -37,7 +58,11 @@ pub fn apply(self: *Style, parameters: []const ?u16) void {
             29 => self.strikethrough = false,
             30...37 => self.foreground = .{ .indexed = @intCast(code - 30) },
             38, 48 => {
-                const color = extendedColor(parameters, &index) orelse continue;
+                const end = if (following == 0)
+                    parameters.len
+                else
+                    index + @ctz(following);
+                const color = extendedColor(parameters[0..end], &index) orelse continue;
                 if (code == 38) self.foreground = color else self.background = color;
             },
             39 => self.foreground = .default,
@@ -50,6 +75,20 @@ pub fn apply(self: *Style, parameters: []const ?u16) void {
     }
 }
 
+fn colonColor(args: []const ?u16) ?Color {
+    switch (args[0] orelse return null) {
+        2 => {
+            if (args.len != 4 and args.len != 5) return null;
+            return rgb(args[args.len - 3 ..]);
+        },
+        5 => {
+            if (args.len != 2) return null;
+            return .{ .indexed = component(args[1]) orelse return null };
+        },
+        else => return null,
+    }
+}
+
 fn extendedColor(parameters: []const ?u16, index: *usize) ?Color {
     index.* += 1;
     const args = parameters[index.*..];
@@ -58,11 +97,7 @@ fn extendedColor(parameters: []const ?u16, index: *usize) ?Color {
         2 => {
             index.* += @min(args.len - 1, 3);
             if (args.len < 4) return null;
-            return .{ .rgb = .{
-                .r = component(args[1]) orelse return null,
-                .g = component(args[2]) orelse return null,
-                .b = component(args[3]) orelse return null,
-            } };
+            return rgb(args[1..4]);
         },
         5 => {
             if (args.len < 2) return null;
@@ -71,6 +106,14 @@ fn extendedColor(parameters: []const ?u16, index: *usize) ?Color {
         },
         else => return null,
     }
+}
+
+fn rgb(args: []const ?u16) ?Color {
+    return .{ .rgb = .{
+        .r = component(args[0]) orelse return null,
+        .g = component(args[1]) orelse return null,
+        .b = component(args[2]) orelse return null,
+    } };
 }
 
 fn component(value: ?u16) ?u8 {

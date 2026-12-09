@@ -117,8 +117,6 @@ fn format(buffer: *[24]u8, comptime fmt: []const u8, args: anytype) []const u8 {
 pub fn paste(allocator: std.mem.Allocator, output: *std.ArrayList(u8), text: []const u8, bracketed: bool) !void {
     const start = "\x1b[200~";
     const end = "\x1b[201~";
-    const previous = output.items.len;
-    errdefer output.shrinkRetainingCapacity(previous);
     try output.ensureUnusedCapacity(allocator, text.len + if (bracketed) start.len + end.len else 0);
     if (bracketed) output.appendSliceAssumeCapacity(start);
     var index: usize = 0;
@@ -133,6 +131,7 @@ pub fn paste(allocator: std.mem.Allocator, output: *std.ArrayList(u8), text: []c
                 output.appendAssumeCapacity('\r');
             },
             '\n' => output.appendAssumeCapacity('\r'),
+            0x00...0x08, 0x0b...0x0c, 0x0e...0x1f, 0x7f => {},
             else => |byte| output.appendAssumeCapacity(byte),
         }
     }
