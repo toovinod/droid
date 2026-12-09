@@ -13,8 +13,10 @@ case "$arch" in
     *) echo "Unsupported macOS architecture: $arch" >&2; exit 1 ;;
 esac
 
-mkdir -p "$bundle/Contents/MacOS"
+mkdir -p "$bundle/Contents/MacOS" "$bundle/Contents/Resources"
 cp "$source/Info.plist" "$bundle/Contents/Info.plist"
+cp "$source/Resources/Droid.icns" "$bundle/Contents/Resources/Droid.icns"
+
 xcrun swiftc -swift-version 5 -O -target "$arch-apple-macos14.0" \
     -import-objc-header "$include/droid.h" -module-cache-path "$bundle/../swift-cache" \
     -framework CoreFoundation "$source"/Sources/*.swift "$bridge" -o "$bundle/Contents/MacOS/Droid"
