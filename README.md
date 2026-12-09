@@ -7,6 +7,7 @@ Droid is a native macOS terminal powered by a Zig core and a Swift/AppKit interf
 - Run full-screen terminal programs like `vim` and `less`.
 - Resize the window and reflow wrapped output, with 2,000 rows of scrollback.
 - Use Unicode text, ANSI and true color, and native selection and clipboard shortcuts.
+- Browse all 819 themes from Ghostty 1.4.0 offline. Open **Droid → Themes…** (⌘,) to switch live.
 
 ## Build and run
 

@@ -46,6 +46,21 @@ pub fn build(b: *std.Build) void {
     desktop.addDirectoryArg(b.path("include"));
     desktop.addArg(@tagName(target.result.cpu.arch));
     const bundle = desktop.addOutputDirectoryArg("Droid.app");
+    for ([_][]const u8{
+        "macos/Info.plist",
+        "macos/Resources/Droid.icns",
+        "macos/Resources/Themes/ghostty-themes.tgz",
+        "macos/Resources/Themes/LICENSE",
+        "include/droid.h",
+    }) |path| desktop.addFileInput(b.path(path));
+    for ([_][]const u8{
+        "macos/Sources/main.swift",
+        "macos/Sources/TerminalSession.swift",
+        "macos/Sources/TerminalView.swift",
+        "macos/Sources/Theme.swift",
+        "macos/Sources/ThemePicker.swift",
+    }) |path| desktop.addFileArg(b.path(path));
+
     const install_app = b.addInstallDirectory(.{
         .source_dir = bundle,
         .install_dir = .prefix,

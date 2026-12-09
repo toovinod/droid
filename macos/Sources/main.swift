@@ -3,6 +3,12 @@ import AppKit
 final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private var window: NSWindow?
     private var session: TerminalSession?
+    private var terminal: TerminalView?
+    private var picker: ThemePicker?
+    private lazy var themes = ThemeChoice.catalog(
+        in: Bundle.main.resourceURL?.appendingPathComponent("Themes/ghostty", isDirectory: true)
+    )
+    private var selectedTheme = ThemeChoice.droid
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         installMenus()
@@ -17,6 +23,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         }
         self.session = session
         let terminal = TerminalView(frame: bounds, session: session)
+        self.terminal = terminal
+        if let name = UserDefaults.standard.string(forKey: ThemeChoice.preference),
+           let choice = themes.first(where: { $0.file != nil && $0.name == name }),
+           let theme = choice.load() {
+            selectedTheme = choice
+            terminal.theme = theme
+        }
         let window = NSWindow(contentRect: bounds, styleMask: [.titled, .closable, .miniaturizable, .resizable],
                               backing: .buffered, defer: false)
         window.title = "Droid"
@@ -37,10 +50,27 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
     func applicationWillTerminate(_ notification: Notification) { session?.close() }
 
+    @objc private func showThemes(_ sender: Any?) {
+        guard let window, let terminal else { return }
+        if picker == nil {
+            picker = ThemePicker(choices: themes) { [weak self, weak terminal] choice in
+                guard let self, let terminal, let theme = choice.load() else { return false }
+                terminal.theme = theme
+                self.selectedTheme = choice
+                UserDefaults.standard.set(choice.file == nil ? nil : choice.name, forKey: ThemeChoice.preference)
+                return true
+            }
+        }
+        picker?.show(relativeTo: window, selected: selectedTheme)
+    }
+
     private func installMenus() {
         let menu = NSMenu()
         let app = NSMenuItem()
         let appMenu = NSMenu()
+        let themes = appMenu.addItem(withTitle: "Themes…", action: #selector(showThemes(_:)), keyEquivalent: ",")
+        themes.target = self
+        appMenu.addItem(.separator())
         appMenu.addItem(withTitle: "Quit Droid", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
         app.submenu = appMenu
         menu.addItem(app)

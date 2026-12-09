@@ -7,10 +7,9 @@ final class TerminalView: NSView, NSTextInputClient {
     private let padding: CGFloat = 12
     private lazy var cellWidth = ceil(("M" as NSString).size(withAttributes: [.font: font]).width)
     private lazy var cellHeight = ceil(font.ascender - font.descender + font.leading) + 2
-    private let background = NSColor(srgbRed: 0.075, green: 0.081, blue: 0.095, alpha: 1)
-    private let foreground = NSColor(srgbRed: 0.88, green: 0.90, blue: 0.93, alpha: 1)
-    private let selectionColor = NSColor(srgbRed: 0.25, green: 0.38, blue: 0.58, alpha: 1)
-    private lazy var palette = makePalette()
+    var theme = Theme.droid {
+        didSet { needsDisplay = true }
+    }
     private lazy var fonts = [
         font,
         NSFontManager.shared.convert(font, toHaveTrait: .boldFontMask),
@@ -40,6 +39,20 @@ final class TerminalView: NSView, NSTextInputClient {
     override var acceptsFirstResponder: Bool { true }
     override var isOpaque: Bool { true }
 
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        let center = NotificationCenter.default
+        center.removeObserver(self, name: NSWindow.didBecomeKeyNotification, object: nil)
+        center.removeObserver(self, name: NSWindow.didResignKeyNotification, object: nil)
+        guard let window else { return }
+        center.addObserver(self, selector: #selector(windowFocusChanged), name: NSWindow.didBecomeKeyNotification, object: window)
+        center.addObserver(self, selector: #selector(windowFocusChanged), name: NSWindow.didResignKeyNotification, object: window)
+    }
+
+    @objc private func windowFocusChanged(_ notification: Notification) {
+        needsDisplay = true
+    }
+
     override func setFrameSize(_ newSize: NSSize) {
         super.setFrameSize(newSize)
         let rows = UInt16(clamping: max(1, Int((newSize.height - 2 * padding) / cellHeight)))
@@ -67,7 +80,7 @@ final class TerminalView: NSView, NSTextInputClient {
 
     override func draw(_ dirtyRect: NSRect) {
         guard let context = NSGraphicsContext.current?.cgContext else { return }
-        context.setFillColor(background.cgColor)
+        context.setFillColor(theme.background.cgColor)
         context.fill(bounds)
         guard let frame = frameState else { return }
 
@@ -80,17 +93,20 @@ final class TerminalView: NSView, NSTextInputClient {
                 let index = row * frame.screen.cols + col
                 let isSelected = selected.map { $0.overlaps(index...(index + cell.width - 1)) } ?? false
                 let rect = cellRect(row: row, col: col, width: cell.width)
-                var fg = color(cell.foreground, fallback: foreground)
-                var bg = color(cell.background, fallback: background)
+                var fg = color(cell.foreground, fallback: theme.foreground)
+                var bg = color(cell.background, fallback: theme.background)
                 if has(cell, DroidInverse) { swap(&fg, &bg) }
-                if isSelected || bg != background {
-                    context.setFillColor((isSelected ? selectionColor : bg).cgColor)
+                if isSelected {
+                    fg = theme.selectionForeground ?? fg
+                    bg = theme.selectionBackground
+                }
+                if bg != theme.background {
+                    context.setFillColor(bg.cgColor)
                     context.fill(rect)
                 }
                 if !cell.text.isEmpty {
                     if has(cell, DroidFaint) { fg = fg.withAlphaComponent(0.65) }
-                    let fontIndex = (has(cell, DroidBold) ? 1 : 0) + (has(cell, DroidItalic) ? 2 : 0)
-                    drawLine(cell.text, in: rect, font: fonts[fontIndex], color: fg, context: context)
+                    drawLine(cell.text, in: rect, font: cellFont(cell), color: fg, context: context)
                     context.setFillColor(fg.cgColor)
                     if has(cell, DroidUnderline) {
                         context.fill(CGRect(x: rect.minX, y: rect.minY + 2, width: rect.width, height: 1))
@@ -103,15 +119,27 @@ final class TerminalView: NSView, NSTextInputClient {
         }
 
         if frame.offset == 0 && frame.screen.cursor_visible && frame.status == nil {
-            let rect = cellRect(row: frame.screen.cursor_row, col: frame.screen.cursor_col)
-            context.setStrokeColor(foreground.withAlphaComponent(0.85).cgColor)
-            context.stroke(rect.insetBy(dx: 0.5, dy: 0.5))
+            let row = frame.screen.cursor_row
+            var col = frame.screen.cursor_col
+            if col > 0 && frame.cell(row: row, col: col).width == 0 { col -= 1 }
+            let cell = frame.cell(row: row, col: col)
+            let rect = cellRect(row: row, col: col, width: max(1, cell.width))
+            if let cursorText = theme.cursorText, window?.isKeyWindow == true {
+                context.setFillColor(theme.cursor.cgColor)
+                context.fill(rect)
+                if !cell.text.isEmpty {
+                    drawLine(cell.text, in: rect, font: cellFont(cell), color: cursorText, context: context)
+                }
+            } else {
+                context.setStrokeColor(theme.cursor.cgColor)
+                context.stroke(rect.insetBy(dx: 0.5, dy: 0.5))
+            }
             if !marked.isEmpty {
                 var composition = rect
                 composition.size.width = max(rect.width, (marked as NSString).size(withAttributes: [.font: font]).width + 2)
-                context.setFillColor(selectionColor.cgColor)
+                context.setFillColor(theme.selectionBackground.cgColor)
                 context.fill(composition)
-                drawLine(marked, in: composition, font: font, color: foreground, context: context)
+                drawLine(marked, in: composition, font: font, color: theme.selectionForeground ?? theme.foreground, context: context)
             }
         }
     }
@@ -140,33 +168,14 @@ final class TerminalView: NSView, NSTextInputClient {
 
     private func color(_ value: UInt32, fallback: NSColor) -> NSColor {
         if value == UInt32.max { return fallback }
-        if value & 0x01000000 != 0 { return palette[Int(value & 0xff)] }
-        return rgb(value)
+        if value & 0x01000000 != 0 { return theme.palette[Int(value & 0xff)] }
+        return Theme.rgb(value)
     }
 
-    private func rgb(_ value: UInt32) -> NSColor {
-        NSColor(srgbRed: CGFloat((value >> 16) & 255) / 255,
-                green: CGFloat((value >> 8) & 255) / 255,
-                blue: CGFloat(value & 255) / 255, alpha: 1)
-    }
-
-    private func makePalette() -> [NSColor] {
-        let base: [UInt32] = [
-            0x20232a, 0xe06c75, 0x98c379, 0xe5c07b, 0x61afef, 0xc678dd, 0x56b6c2, 0xc8ccd4,
-            0x656d7a, 0xff818b, 0xbcdf9c, 0xffd98d, 0x89c7ff, 0xe0a2f0, 0x84dbe2, 0xf1f3f5,
-        ]
-        let steps: [UInt32] = [0, 95, 135, 175, 215, 255]
-        var colors = base.map(rgb)
-        for red in steps {
-            for green in steps {
-                for blue in steps { colors.append(rgb(red << 16 | green << 8 | blue)) }
-            }
-        }
-        for index in 0..<24 {
-            let gray = UInt32(8 + index * 10)
-            colors.append(rgb(gray << 16 | gray << 8 | gray))
-        }
-        return colors
+    private func cellFont(_ cell: TerminalCell) -> NSFont {
+        let bold = has(cell, DroidBold) ? 1 : 0
+        let italic = has(cell, DroidItalic) ? 2 : 0
+        return fonts[bold + italic]
     }
 
     private var selection: ClosedRange<Int>? {
